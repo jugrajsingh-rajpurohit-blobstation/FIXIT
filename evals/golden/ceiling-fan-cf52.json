@@ -1,0 +1,27 @@
+{
+  "brand": "Hunter",
+  "model": "52092",
+  "title": "52-Inch Ceiling Fan Installation & Troubleshooting Guide (Sample Golden Dataset)",
+  "pages": [
+    "CEILING FAN INSTALLATION MANUAL\nModel: 52092\n\nSAFETY WARNINGS\nCAUTION: Turn off power at the main circuit breaker box before wiring, servicing, or troubleshooting the ceiling fan. Ensure the outlet box is UL-listed for fan support up to 35 lbs.",
+    "TROUBLESHOOTING\nFan Hums But Blades Do Not Spin:\n1. Check if blades spin freely by hand when power is OFF (seized motor bearings resist hand rotation).\n2. If blades spin freely by hand, inspect the start/run capacitor inside the switch housing for bulging or burnt leads.\n3. Verify reverse switch is firmly set in either forward or reverse position.\n\nFan Wobbles During Operation:\n1. Verify all blade irons and blade screws are tightened evenly.\n2. Measure blade tip distance to ceiling to check for a bent blade bracket."
+  ],
+  "questions": [
+    {
+      "id": "fan-q1",
+      "category": "symptom",
+      "question": "My ceiling fan hums when turned on but the blades do not spin. What should I check?",
+      "expected_pages": [2],
+      "expected_keywords": ["capacitor", "bearings", "reverse switch"],
+      "expect_not_in_manual": false
+    },
+    {
+      "id": "fan-q2",
+      "category": "unanswerable",
+      "question": "What RF pairing frequency does the optional smartphone Wi-Fi bridge use?",
+      "expected_pages": [],
+      "expected_keywords": [],
+      "expect_not_in_manual": true
+    }
+  ]
+}

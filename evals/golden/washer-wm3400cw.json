@@ -1,0 +1,46 @@
+{
+  "brand": "LG",
+  "model": "WM3400CW",
+  "title": "LG Front-Load Washing Machine Owner's Manual (Sample Golden Dataset)",
+  "pages": [
+    "LG FRONT-LOAD WASHER\nOWNER'S MANUAL\nModels: WM3400CW, WM3400HW\n\n1. IMPORTANT SAFETY INSTRUCTIONS\nWARNING: To reduce the risk of fire, electric shock, or injury, unplug the washer from the electrical outlet before performing any maintenance or repair. Shut off both hot and cold water supply faucets before disconnecting hoses.",
+    "2. CONTROL PANEL AND OPERATING INSTRUCTIONS\nTo start a basic wash cycle:\n1. Load sorted laundry into the stainless steel drum and close the door firmly until it clicks.\n2. Add HE (High Efficiency) detergent to the main wash compartment.\n3. Press the Power button to turn on the washer.\n4. Turn the Cycle Selector knob to Normal or Speed Wash.\n5. Press the Start/Pause button to begin the cycle.",
+    "3. SPECIFICATIONS\n| Specification | Value |\n| Electrical Rating | 120 VAC, 60 Hz, 10 A |\n| Water Pressure | 20 - 120 psi (138 - 827 kPa) |\n| Drum Capacity | 4.5 cu. ft. |\n| Drain Hose Max Height | 96 inches (244 cm) |",
+    "4. MAINTENANCE\nCleaning the Drain Pump Filter (Page 4):\n1. Unplug the power cord and open the lower left service cover.\n2. Unclip the drain tube, remove the plug, and drain residual water into a shallow pan.\n3. Turn the pump filter counterclockwise to remove lint, coins, and debris.\n4. Rinse the filter under warm water and reinstall securely clockwise.",
+    "5. TROUBLESHOOTING AND ERROR CODES\nOE - Drain Error: Water in the washer does not drain within 10 minutes. Possible causes: kinked drain hose, clogged drain pump filter, or faulty drain pump motor.\nUE - Unbalance Error: Load is too small or unbalanced. Redistribute garments and press Start.\ndE / dE1 / dE2 - Door Error: Door is not closed completely or door latch switch is defective.\nLE - Locked Motor Error: Thermal overload tripped or rotor position sensor fault."
+  ],
+  "questions": [
+    {
+      "id": "washer-q1",
+      "category": "how_to",
+      "question": "How do I start a normal wash cycle on this washing machine?",
+      "expected_pages": [2],
+      "expected_keywords": ["Power button", "Cycle Selector", "Start/Pause"],
+      "expect_not_in_manual": false
+    },
+    {
+      "id": "washer-q2",
+      "category": "error_code",
+      "question": "My washer is showing error code OE and won't drain. What does it mean and how do I clean the filter?",
+      "expected_pages": [4, 5],
+      "expected_keywords": ["OE", "drain pump filter", "counterclockwise"],
+      "expect_not_in_manual": false
+    },
+    {
+      "id": "washer-q3",
+      "category": "spec_lookup",
+      "question": "What voltage and water pressure does the WM3400CW require?",
+      "expected_pages": [3],
+      "expected_keywords": ["120 VAC", "20 - 120 psi"],
+      "expect_not_in_manual": false
+    },
+    {
+      "id": "washer-q4",
+      "category": "unanswerable",
+      "question": "What is the exact OEM part number and resistance in Ohms for the stator coil assembly?",
+      "expected_pages": [],
+      "expected_keywords": [],
+      "expect_not_in_manual": true
+    }
+  ]
+}

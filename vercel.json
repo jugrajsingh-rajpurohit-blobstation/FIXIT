@@ -1,0 +1,16 @@
+{
+  "functions": {
+    "src/app/api/chat/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/manuals/upload/route.ts": {
+      "maxDuration": 30
+    },
+    "src/app/api/manuals/discover/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/manuals/candidates/[id]/import/route.ts": {
+      "maxDuration": 60
+    }
+  }
+}

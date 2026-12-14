@@ -1,26 +1,53 @@
 {
-  "name": "manual-helper",
+  "name": "ai-manual-repair-helper",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "eval:rag": "tsx scripts/eval-rag.ts"
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.132",
+    "@ai-sdk/groq": "^4.0.91",
+    "@ai-sdk/openai": "^4.0.129",
+    "@ai-sdk/react": "^4.0.195",
+    "@mozilla/readability": "^0.6.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
+    "ai": "^7.1.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "framer-motion": "^14.14.0",
+    "inngest": "^4.27.0",
+    "jsdom": "^31.0.1",
+    "lucide-react": "^1.87.0",
+    "mermaid": "^12.4.1",
     "next": "16.5.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "tailwind-merge": "^3.7.3",
+    "turndown": "^7.2.5",
+    "unpdf": "^2.2.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/turndown": "^5.0.6",
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }
