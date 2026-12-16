@@ -1,5 +1,6 @@
 import * as cheerioModule from 'jsdom';
 import type { SearchProvider, SearchResultItem } from '@/lib/search/types';
+import { BROWSER_FETCH_HEADERS } from '@/lib/web/readability';
 
 /**
  * Unofficial HTML fallback when all API-key search providers are exhausted or absent.
@@ -12,9 +13,7 @@ export const duckDuckGoProvider: SearchProvider = {
   async search(query: string, maxResults = 6): Promise<SearchResultItem[]> {
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
     const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'ManualMateAI/1.0 (+https://localhost:3000)',
-      },
+      headers: BROWSER_FETCH_HEADERS,
       signal: AbortSignal.timeout(8000),
     });
 

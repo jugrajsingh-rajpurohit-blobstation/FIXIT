@@ -13,6 +13,70 @@ import {
 } from '@/lib/rag/chunker';
 import { embedDocuments } from '@/lib/rag/embed';
 
+// Clears prior chunk rows (re-index) before progressive per-batch inserts.
+export async function prepareChunkCommit(manualId: string) {
+  const admin = createAdminClient();
+  await admin.from('manual_chunks').delete().eq('manual_id', manualId);
+}
+
+export async function insertChunkSlice(params: {
+  manualId: string;
+  deviceId: string;
+  userId: string;
+  chunks: ManualChunkDraft[];
+  vectors: number[][];
+}) {
+  const admin = createAdminClient();
+  const rows = params.chunks.map((c, i) => ({
+    manual_id: params.manualId,
+    device_id: params.deviceId,
+    user_id: params.userId,
+    chunk_index: c.chunk_index,
+    page_start: c.page_start,
+    page_end: c.page_end,
+    section_path: c.section_path,
+    chunk_type: c.chunk_type,
+    content: c.content,
+    token_count: c.token_count,
+    image_refs: c.image_refs,
+    embedding: JSON.stringify(params.vectors[i]),
+  }));
+
+  const { error } = await admin.from('manual_chunks').insert(rows);
+  if (error) {
+    throw new Error(`Failed inserting chunks: ${error.message}`);
+  }
+}
+
+export async function finalizeManual(params: {
+  manualId: string;
+  chunkCount: number;
+  pageCount: number;
+  ocrPageCount: number;
+  docType: 'user' | 'service' | 'install' | 'other';
+  coveredModels: string[];
+}) {
+  const admin = createAdminClient();
+  const { error: updateErr } = await admin
+    .from('manuals')
+    .update({
+      status: 'ready',
+      page_count: params.pageCount,
+      chunk_count: params.chunkCount,
+      ocr_page_count: params.ocrPageCount,
+      doc_type: params.docType,
+      covered_models: params.coveredModels,
+      embedding_model: GEMINI_EMBEDDING_MODEL,
+      embedding_dims: EMBEDDING_DIMS,
+      error_message: null,
+    })
+    .eq('id', params.manualId);
+
+  if (updateErr) {
+    throw new Error(`Failed finalizing manual row: ${updateErr.message}`);
+  }
+}
+
 export async function commitManualChunks(params: {
   manualId: string;
   deviceId: string;
@@ -26,56 +90,28 @@ export async function commitManualChunks(params: {
   docType: 'user' | 'service' | 'install' | 'other';
   coveredModels: string[];
 }) {
-  const admin = createAdminClient();
-
   // Remove prior chunks if re-indexing
-  await admin.from('manual_chunks').delete().eq('manual_id', params.manualId);
+  await prepareChunkCommit(params.manualId);
 
   const INSERT_BATCH = 50;
   for (let i = 0; i < params.chunks.length; i += INSERT_BATCH) {
-    const slice = params.chunks.slice(i, i + INSERT_BATCH);
-    const rows = slice.map((c, offset) => {
-      const vec = params.vectors[i + offset];
-      return {
-        manual_id: params.manualId,
-        device_id: params.deviceId,
-        user_id: params.userId,
-        chunk_index: c.chunk_index,
-        page_start: c.page_start,
-        page_end: c.page_end,
-        section_path: c.section_path,
-        chunk_type: c.chunk_type,
-        content: c.content,
-        token_count: c.token_count,
-        image_refs: c.image_refs,
-        embedding: JSON.stringify(vec),
-      };
+    await insertChunkSlice({
+      manualId: params.manualId,
+      deviceId: params.deviceId,
+      userId: params.userId,
+      chunks: params.chunks.slice(i, i + INSERT_BATCH),
+      vectors: params.vectors.slice(i, i + INSERT_BATCH),
     });
-
-    const { error } = await admin.from('manual_chunks').insert(rows);
-    if (error) {
-      throw new Error(`Failed inserting chunks: ${error.message}`);
-    }
   }
 
-  const { error: updateErr } = await admin
-    .from('manuals')
-    .update({
-      status: 'ready',
-      page_count: params.pageCount,
-      chunk_count: params.chunks.length,
-      ocr_page_count: params.ocrPageCount,
-      doc_type: params.docType,
-      covered_models: params.coveredModels,
-      embedding_model: GEMINI_EMBEDDING_MODEL,
-      embedding_dims: EMBEDDING_DIMS,
-      error_message: null,
-    })
-    .eq('id', params.manualId);
-
-  if (updateErr) {
-    throw new Error(`Failed finalizing manual row: ${updateErr.message}`);
-  }
+  await finalizeManual({
+    manualId: params.manualId,
+    chunkCount: params.chunks.length,
+    pageCount: params.pageCount,
+    ocrPageCount: params.ocrPageCount,
+    docType: params.docType,
+    coveredModels: params.coveredModels,
+  });
 }
 
 export async function markManualFailed(manualId: string, err: unknown) {

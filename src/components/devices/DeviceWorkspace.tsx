@@ -114,7 +114,9 @@ export function DeviceWorkspace({
   // Manual upload & finder state
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [findingManuals, setFindingManuals] = useState(false);
-  const [importingCandidateId, setImportingCandidateId] = useState<string | null>(null);
+  const [importingCandidateIds, setImportingCandidateIds] = useState<Set<string>>(
+    new Set()
+  );
   const [manualBanner, setManualBanner] = useState<string | null>(null);
   const [manualError, setManualError] = useState<string | null>(null);
 
@@ -295,7 +297,8 @@ export function DeviceWorkspace({
   }
 
   async function handleImportCandidate(candidateId: string) {
-    setImportingCandidateId(candidateId);
+    if (importingCandidateIds.has(candidateId)) return;
+    setImportingCandidateIds((prev) => new Set(prev).add(candidateId));
     setManualError(null);
     try {
       const res = await fetch(`/api/manuals/candidates/${candidateId}/import`, {
@@ -304,13 +307,31 @@ export function DeviceWorkspace({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Import failed');
       setManualBanner(
-        `Imported candidate (${data.mode}). Indexing into your RAG knowledge base...`
+        data.mode === 'existing'
+          ? 'Already imported — linked the existing manual.'
+          : `Imported candidate (${data.mode}). Indexing into your RAG knowledge base...`
       );
-      await refreshDeviceState();
+      // Update local state immediately instead of refetching everything
+      setCandidates((prev) =>
+        prev.map((c) =>
+          c.id === candidateId ? { ...c, status: 'imported' } : c
+        )
+      );
+      if (data.manual) {
+        setManuals((prev) =>
+          prev.some((m) => m.id === data.manual.id)
+            ? prev
+            : [data.manual, ...prev]
+        );
+      }
     } catch (err) {
       setManualError(err instanceof Error ? err.message : 'Import failed');
     } finally {
-      setImportingCandidateId(null);
+      setImportingCandidateIds((prev) => {
+        const next = new Set(prev);
+        next.delete(candidateId);
+        return next;
+      });
     }
   }
 
@@ -321,9 +342,13 @@ export function DeviceWorkspace({
 
   async function handleDeleteManual(manualId: string) {
     if (!window.confirm('Delete this manual and its indexed chunks?')) return;
-    await fetch(`/api/manuals/${manualId}`, { method: 'DELETE' });
+    const res = await fetch(`/api/manuals/${manualId}`, { method: 'DELETE' });
     if (viewerManualId === manualId) setViewerManualId(null);
-    await refreshDeviceState();
+    if (res.ok) {
+      // Remove instantly; background refresh syncs candidate statuses
+      setManuals((prev) => prev.filter((m) => m.id !== manualId));
+    }
+    void refreshDeviceState();
   }
 
   async function handleToggleConversationStatus(
@@ -486,7 +511,7 @@ export function DeviceWorkspace({
                 >
                   <div className="truncate">{c.title}</div>
                   <div className="flex items-center justify-between mt-1 text-[10px]">
-                    <span>{new Date(c.updated_at).toLocaleDateString()}</span>
+                    <span>{new Date(c.updated_at).toLocaleDateString('en-GB')}</span>
                     <Badge variant={c.status === 'resolved' ? 'success' : 'secondary'}>
                       {c.status}
                     </Badge>
@@ -834,13 +859,12 @@ export function DeviceWorkspace({
                   }}
                   className="rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-xs max-w-[200px]"
                 >
-                  {manuals
-                    .filter((m) => Boolean(m.storage_path))
-                    .map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.title}
-                      </option>
-                    ))}
+                  {manuals.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.title}
+                      {m.storage_path ? '' : ' (text guide)'}
+                    </option>
+                  ))}
                 </select>
               </div>
               <ManualPageViewer manualId={viewerManualId} initialPage={viewerPage} />
@@ -941,20 +965,18 @@ export function DeviceWorkspace({
                       )}
 
                       <div className="flex flex-wrap gap-2 pt-1">
-                        {m.storage_path && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setViewerManualId(m.id);
-                              setViewerPage(1);
-                              setShowPdfDrawer(true);
-                              setTab('chat');
-                            }}
-                          >
-                            <BookOpen className="h-3.5 w-3.5" /> Open Viewer
-                          </Button>
-                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setViewerManualId(m.id);
+                            setViewerPage(1);
+                            setShowPdfDrawer(true);
+                            setTab('chat');
+                          }}
+                        >
+                          <BookOpen className="h-3.5 w-3.5" /> Open Viewer
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"
@@ -1013,6 +1035,12 @@ export function DeviceWorkspace({
                 candidates.map((cand) => {
                   const isLinkOnly =
                     cand.verification_notes?.includes('Link-only directory');
+                  // Derive from live manuals so deleting a manual instantly
+                  // restores the import option
+                  const isImported = manuals.some(
+                    (m) => m.source_url === cand.url
+                  );
+                  const isImporting = importingCandidateIds.has(cand.id);
                   return (
                     <div
                       key={cand.id}
@@ -1033,12 +1061,12 @@ export function DeviceWorkspace({
                           variant={
                             cand.verified_model_match
                               ? 'success'
-                              : cand.status === 'imported'
+                              : isImported
                                 ? 'accent'
                                 : 'secondary'
                           }
                         >
-                          {cand.status === 'imported'
+                          {isImported
                             ? 'Imported'
                             : cand.verified_model_match
                               ? 'Model Verified'
@@ -1055,14 +1083,14 @@ export function DeviceWorkspace({
                       )}
 
                       <div className="flex flex-wrap gap-2 pt-1">
-                        {!isLinkOnly && cand.status !== 'imported' && (
+                        {!isLinkOnly && !isImported && (
                           <Button
                             size="sm"
                             variant="accent"
-                            disabled={importingCandidateId === cand.id}
+                            disabled={isImporting}
                             onClick={() => handleImportCandidate(cand.id)}
                           >
-                            {importingCandidateId === cand.id ? (
+                            {isImporting ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             ) : (
                               'Import to RAG'
@@ -1117,7 +1145,7 @@ export function DeviceWorkspace({
                         </div>
                       )}
                       <div className="text-[var(--muted-foreground)]">
-                        {count} messages • Updated {new Date(conv.updated_at).toLocaleString()}
+                        {count} messages • Updated {new Date(conv.updated_at).toLocaleString('en-GB')}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

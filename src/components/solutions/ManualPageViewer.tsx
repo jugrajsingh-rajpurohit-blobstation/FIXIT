@@ -19,6 +19,8 @@ export function ManualPageViewer({
   const [pdfState, setPdfState] = useState<{
     manualId: string;
     url: string | null;
+    text: string | null;
+    sourceUrl: string | null;
     error: string | null;
   } | null>(null);
 
@@ -37,17 +39,33 @@ export function ManualPageViewer({
     if (!manualId) return;
     let cancelled = false;
 
-    fetch(`/api/manuals/${manualId}`)
+    fetch(`/api/manuals/${manualId}?withText=1`)
       .then((r) => r.json())
       .then((data) => {
         if (cancelled) return;
         if (data.signedUrl) {
-          setPdfState({ manualId, url: data.signedUrl, error: null });
+          setPdfState({
+            manualId,
+            url: data.signedUrl,
+            text: null,
+            sourceUrl: null,
+            error: null,
+          });
+        } else if (data.textContent) {
+          setPdfState({
+            manualId,
+            url: null,
+            text: data.textContent,
+            sourceUrl: data.manual?.source_url ?? null,
+            error: null,
+          });
         } else {
           setPdfState({
             manualId,
             url: null,
-            error: 'No downloadable PDF file attached to this manual entry.',
+            text: null,
+            sourceUrl: null,
+            error: 'No PDF or extracted text attached to this manual entry.',
           });
         }
       })
@@ -56,6 +74,8 @@ export function ManualPageViewer({
           setPdfState({
             manualId,
             url: null,
+            text: null,
+            sourceUrl: null,
             error: 'Failed to fetch signed manual URL.',
           });
         }
@@ -68,6 +88,10 @@ export function ManualPageViewer({
 
   const pdfUrl =
     manualId && pdfState?.manualId === manualId ? pdfState.url : null;
+  const textContent =
+    manualId && pdfState?.manualId === manualId ? pdfState.text : null;
+  const sourceUrl =
+    manualId && pdfState?.manualId === manualId ? pdfState.sourceUrl : null;
   const fetchError =
     manualId && pdfState?.manualId === manualId ? pdfState.error : null;
   const renderKey = pdfUrl ? `${pdfUrl}:${pageNumber}:${scale}` : null;
@@ -146,6 +170,7 @@ export function ManualPageViewer({
 
   return (
     <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] flex flex-col overflow-hidden">
+      {pdfUrl ? (
       <div className="px-3 py-2 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2 bg-[var(--muted)]/40">
         <div className="flex items-center gap-1.5">
           <Button
@@ -189,24 +214,51 @@ export function ManualPageViewer({
           </Button>
         </div>
       </div>
+      ) : textContent ? (
+      <div className="px-3 py-2 border-b border-[var(--border)] flex items-center justify-between gap-2 bg-[var(--muted)]/40">
+        <span className="text-xs font-medium">
+          Text guide — no PDF attached
+        </span>
+        {sourceUrl && (
+          <a
+            href={sourceUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs text-[var(--accent)] hover:underline"
+          >
+            Open source
+          </a>
+        )}
+      </div>
+      ) : null}
 
       <div className="p-3 overflow-auto max-h-[560px] flex justify-center bg-slate-900/5">
-        {loading && (
-          <div className="flex items-center gap-2 py-8 text-xs text-[var(--muted-foreground)]">
-            <Loader2 className="h-4 w-4 animate-spin" /> Rendering PDF page...
+        {textContent ? (
+          <div className="w-full rounded border border-[var(--border)] bg-white p-3 text-xs leading-relaxed whitespace-pre-wrap shadow-md">
+            {textContent}
           </div>
+        ) : (
+          <>
+            {loading && (
+              <div className="flex items-center gap-2 py-8 text-xs text-[var(--muted-foreground)]">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading manual...
+              </div>
+            )}
+            {error && !loading && (
+              <div className="py-8 text-xs text-red-500 text-center">
+                {error}
+              </div>
+            )}
+            <canvas
+              ref={canvasRef}
+              className={
+                loading || error
+                  ? 'hidden'
+                  : 'shadow-md rounded border border-[var(--border)] bg-white'
+              }
+            />
+          </>
         )}
-        {error && !loading && (
-          <div className="py-8 text-xs text-red-500 text-center">{error}</div>
-        )}
-        <canvas
-          ref={canvasRef}
-          className={
-            loading || error
-              ? 'hidden'
-              : 'shadow-md rounded border border-[var(--border)] bg-white'
-          }
-        />
       </div>
     </div>
   );

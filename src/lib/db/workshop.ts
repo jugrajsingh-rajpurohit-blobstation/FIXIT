@@ -32,7 +32,28 @@ export async function getWorkspaceContext() {
   };
 }
 
+// The dashboard layout calls this on every navigation; cache per server
+// instance so we don't pay two extra Supabase round trips each time.
+const DB_READY_TTL_MS = 60_000;
+let dbReadyCache: {
+  result: { tablesReady: boolean; bucketReady: boolean; error: string | null };
+  expiresAt: number;
+} | null = null;
+
 export async function checkDatabaseReady(): Promise<{
+  tablesReady: boolean;
+  bucketReady: boolean;
+  error: string | null;
+}> {
+  if (dbReadyCache && dbReadyCache.expiresAt > Date.now()) {
+    return dbReadyCache.result;
+  }
+  const result = await checkDatabaseReadyUncached();
+  dbReadyCache = { result, expiresAt: Date.now() + DB_READY_TTL_MS };
+  return result;
+}
+
+async function checkDatabaseReadyUncached(): Promise<{
   tablesReady: boolean;
   bucketReady: boolean;
   error: string | null;
@@ -83,18 +104,24 @@ export async function checkDatabaseReady(): Promise<{
   }
 }
 
+let starterSectionsEnsured = false;
+
 export async function ensureStarterSections(
   userId = DEFAULT_WORKSPACE_USER_ID,
 ): Promise<void> {
+  if (starterSectionsEnsured) return;
   const admin = createAdminClient();
   const { count, error } = await admin
     .from("sections")
     .select("id", { count: "exact", head: true })
     .eq("user_id", userId);
 
-  if (error || (count ?? 0) > 0) return;
+  if (error || (count ?? 0) > 0) {
+    starterSectionsEnsured = true;
+    return;
+  }
 
-  await admin.from("sections").insert(
+  const { error: insertErr } = await admin.from("sections").insert(
     STARTER_SECTIONS.map((s) => ({
       user_id: userId,
       name: s.name,
@@ -102,6 +129,7 @@ export async function ensureStarterSections(
       description: s.description,
     })),
   );
+  if (!insertErr) starterSectionsEnsured = true;
 }
 
 export async function listSectionsWithStats(

@@ -186,7 +186,7 @@ export function AnimatedGuidePlayer({ steps }: { steps: SolutionStep[] }) {
     return () => clearInterval(timer);
   }, [playing, steps.length]);
 
-  if (steps.length === 0) {
+  if (steps.length === 0 || !current) {
     return (
       <div className="rounded-lg border border-dashed border-[var(--border)] p-6 text-center text-xs text-[var(--muted-foreground)]">
         No step-by-step actions available for walkthrough playback.

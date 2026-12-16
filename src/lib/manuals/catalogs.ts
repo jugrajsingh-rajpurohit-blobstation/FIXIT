@@ -1,4 +1,5 @@
 import { getCachedSearch, setCachedSearch } from "@/lib/search/cache";
+import { env } from "@/lib/env";
 
 export interface CatalogCandidate {
   url: string;
@@ -23,7 +24,7 @@ export interface IFixitGuideDetail {
   }>;
 }
 
-const USER_AGENT = "ManualMateAI/1.0 (+https://localhost:3000)";
+const USER_AGENT = `ManualMateAI/1.0 (+${env.appUrl})`;
 
 export async function searchIFixitCatalog(
   query: string,

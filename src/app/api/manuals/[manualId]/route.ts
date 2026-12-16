@@ -3,7 +3,7 @@ import { getWorkspaceContext } from '@/lib/db/workshop';
 import { enqueueManualIngestion } from '@/lib/rag/enqueue';
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ manualId: string }> }
 ) {
   const { supabase, user } = await getWorkspaceContext();
@@ -31,7 +31,25 @@ export async function GET(
     signedUrl = signed?.signedUrl ?? null;
   }
 
-  return NextResponse.json({ manual, signedUrl });
+  // Text-only manuals (web_guide, iFixit) have no PDF — return their indexed
+  // content so the viewer can display it instead of an error.
+  let textContent: string | null = null;
+  const wantsText = new URL(req.url).searchParams.get('withText') === '1';
+  if (wantsText && !manual.storage_path) {
+    const { data: chunks } = await supabase
+      .from('manual_chunks')
+      .select('section_path, content')
+      .eq('manual_id', manualId)
+      .eq('user_id', user.id)
+      .order('chunk_index', { ascending: true });
+    const joined = (chunks ?? [])
+      .map((c) => `## ${c.section_path}\n${c.content}`)
+      .join('\n\n')
+      .trim();
+    textContent = joined ? joined.slice(0, 60000) : null;
+  }
+
+  return NextResponse.json({ manual, signedUrl, textContent });
 }
 
 export async function POST(
@@ -77,7 +95,7 @@ export async function DELETE(
   const { manualId } = await context.params;
   const { data: manual } = await supabase
     .from('manuals')
-    .select('id, storage_path')
+    .select('id, storage_path, source_url, device_id')
     .eq('id', manualId)
     .eq('user_id', user.id)
     .maybeSingle();
@@ -98,6 +116,24 @@ export async function DELETE(
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  // Let candidates that produced this manual become importable again
+  if (manual.source_url) {
+    await supabase
+      .from('manual_candidates')
+      .update({ status: 'verified' })
+      .eq('device_id', manual.device_id)
+      .eq('url', manual.source_url)
+      .eq('status', 'imported')
+      .eq('verified', true);
+    await supabase
+      .from('manual_candidates')
+      .update({ status: 'found' })
+      .eq('device_id', manual.device_id)
+      .eq('url', manual.source_url)
+      .eq('status', 'imported')
+      .eq('verified', false);
   }
 
   return NextResponse.json({ deleted: true });

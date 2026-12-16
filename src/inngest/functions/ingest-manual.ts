@@ -4,8 +4,12 @@ import { extractPdfPages } from '@/lib/pdf/extract';
 import { ocrScannedPages } from '@/lib/pdf/ocr';
 import { extractDocumentProfile } from '@/lib/pdf/profile';
 import { buildEmbeddingInput, chunkManualPages } from '@/lib/rag/chunker';
-import { embedDocuments } from '@/lib/rag/embed';
-import { commitManualChunks, markManualFailed } from '@/lib/rag/ingest';
+import { buildEmbeddingBatches, embedDocuments } from '@/lib/rag/embed';
+import {
+  finalizeManual,
+  insertChunkSlice,
+  markManualFailed,
+} from '@/lib/rag/ingest';
 
 export const ingestManualFunction = inngest.createFunction(
   {
@@ -93,8 +97,11 @@ export const ingestManualFunction = inngest.createFunction(
       return { pages: merged, ocrPageCount: ocr.ocrPageCount };
     });
 
-    const summary = await step.run('chunk-embed-and-commit', async () => {
-      try {
+    try {
+      // Embedding is split across steps: each batch stays under the Gemini
+      // free-tier tokens-per-minute cap and every step fits the 60s function
+      // limit. step.sleep paces batches ~30s apart => max ~24k tokens per 60s.
+      const chunked = await step.run('chunk-and-profile', async () => {
         const profile = await extractDocumentProfile(
           pagesWithOcr.pages,
           context.manual.user_id
@@ -104,37 +111,70 @@ export const ingestManualFunction = inngest.createFunction(
           throw new Error('No readable text chunks extracted.');
         }
 
+        const admin = createAdminClient();
+        await admin.from('manual_chunks').delete().eq('manual_id', manualId);
+
         const brand = context.brand ?? profile.brand ?? null;
         const model = context.model ?? profile.covered_models[0] ?? null;
-        const inputs = chunks.map((c) => buildEmbeddingInput(c, { brand, model }));
-        const vectors = await embedDocuments(inputs, context.manual.user_id);
+        const batchRanges = buildEmbeddingBatches(
+          chunks.map((c) => buildEmbeddingInput(c, { brand, model }))
+        ).map((b) => ({ startIndex: b.startIndex, count: b.texts.length }));
 
-        await commitManualChunks({
-          manualId,
-          deviceId: context.manual.device_id,
-          userId: context.manual.user_id,
-          brand,
-          model,
-          chunks,
-          vectors,
-          pageCount: context.totalPages,
-          ocrPageCount: pagesWithOcr.ocrPageCount,
-          docType: profile.doc_type,
-          coveredModels: profile.covered_models,
+        return { chunks, brand, model, batchRanges, profile };
+      });
+      for (let i = 0; i < chunked.batchRanges.length; i++) {
+        await step.run(`embed-batch-${i}`, async () => {
+          const range = chunked.batchRanges[i];
+          const slice = chunked.chunks.slice(
+            range.startIndex,
+            range.startIndex + range.count
+          );
+          const inputs = slice.map((c) =>
+            buildEmbeddingInput(c, {
+              brand: chunked.brand,
+              model: chunked.model,
+            })
+          );
+          const vectors = await embedDocuments(
+            inputs,
+            context.manual.user_id
+          );
+          await insertChunkSlice({
+            manualId,
+            deviceId: context.manual.device_id,
+            userId: context.manual.user_id,
+            chunks: slice,
+            vectors,
+          });
+          return slice.length;
         });
 
+        if (i < chunked.batchRanges.length - 1) {
+          await step.sleep(`embed-pace-${i}`, '30s');
+        }
+      }
+
+      const summary = await step.run('finalize', async () => {
+        await finalizeManual({
+          manualId,
+          chunkCount: chunked.chunks.length,
+          pageCount: context.totalPages,
+          ocrPageCount: pagesWithOcr.ocrPageCount,
+          docType: chunked.profile.doc_type,
+          coveredModels: chunked.profile.covered_models,
+        });
         return {
           status: 'ready',
-          chunkCount: chunks.length,
+          chunkCount: chunked.chunks.length,
           pageCount: context.totalPages,
           ocrPageCount: pagesWithOcr.ocrPageCount,
         };
-      } catch (err) {
-        await markManualFailed(manualId, err);
-        throw err;
-      }
-    });
+      });
 
-    return summary;
+      return summary;
+    } catch (err) {
+      await markManualFailed(manualId, err);
+      throw err;
+    }
   }
 );

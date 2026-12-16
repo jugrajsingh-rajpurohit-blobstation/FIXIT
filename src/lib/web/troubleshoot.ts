@@ -117,7 +117,9 @@ export async function retrieveWebTroubleshooting(params: {
     webTargets.map(async (item) => {
       const domain = extractDomain(item.url);
       // If Tavily already gave rich snippet, extract full page if needed, else fall back to snippet
-      const extracted = await extractWebPageMarkdown(item.url, 8000);
+      const extracted = await extractWebPageMarkdown(item.url, {
+        maxChars: 8000,
+      });
       const body = extracted
         ? selectBestExcerpts(extracted.markdown, params.question, 2200)
         : (item.rawContent || item.snippet || '').slice(0, 1800);

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { JSDOM } from 'jsdom';
 import { NextResponse } from 'next/server';
 import { getWorkspaceContext } from '@/lib/db/workshop';
 import { isAggregatorDomain } from '@/lib/manuals/queries';
@@ -9,7 +10,11 @@ import {
   EMBEDDING_DIMS,
   GEMINI_EMBEDDING_MODEL,
 } from '@/lib/ai/modelRouter';
-import { extractWebPageMarkdown } from '@/lib/web/readability';
+import {
+  BROWSER_FETCH_HEADERS,
+  extractWebPageMarkdown,
+  looksLikeHtml,
+} from '@/lib/web/readability';
 import {
   fetchIFixitGuideDetail,
   searchIFixitCatalog,
@@ -44,6 +49,25 @@ export async function POST(
           'This domain is link-only due to terms of service. Open the URL directly in your browser.',
       },
       { status: 400 }
+    );
+  }
+
+  // Idempotent: a duplicate click or retry returns the already-imported manual
+  const { data: existing } = await supabase
+    .from('manuals')
+    .select('*')
+    .eq('device_id', candidate.device_id)
+    .eq('source_url', candidate.url)
+    .maybeSingle();
+
+  if (existing) {
+    await supabase
+      .from('manual_candidates')
+      .update({ status: 'imported' })
+      .eq('id', candidate.id);
+    return NextResponse.json(
+      { manual: existing, mode: 'existing' },
+      { status: 200 }
     );
   }
 
@@ -130,82 +154,132 @@ export async function POST(
     }
   }
 
-  // Case 2: Try downloading as PDF first
-  try {
-    const res = await fetch(candidate.url, {
-      headers: { 'User-Agent': 'ManualMateAI/1.0 (+https://localhost:3000)' },
-      signal: AbortSignal.timeout(15000),
+  // Case 2: Download the URL once — PDFs are stored, other bytes are reused
+  // for HTML extraction below instead of fetching a second time.
+  const failReasons: string[] = [];
+  let prefetched: Uint8Array | null = null;
+  let resolvedUrl = candidate.url;
+
+  const fetchCandidate = (url: string) =>
+    fetch(url, {
+      headers: BROWSER_FETCH_HEADERS,
+      signal: AbortSignal.timeout(30000),
     });
 
-    if (!res.ok) {
-      throw new Error(`Remote host returned HTTP ${res.status}`);
+  const persistPdfManual = async (bytes: Uint8Array) => {
+    if (bytes.byteLength > MAX_PDF_BYTES) {
+      return NextResponse.json(
+        { error: 'Remote PDF exceeds the 25 MB free-tier storage cap.' },
+        { status: 400 }
+      );
     }
 
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (isPdfMagicBytes(bytes)) {
-      if (bytes.byteLength > MAX_PDF_BYTES) {
-        return NextResponse.json(
-          { error: 'Remote PDF exceeds the 25 MB free-tier storage cap.' },
-          { status: 400 }
-        );
+    const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+    const safeName = sanitizeFilename(`${candidate.title || 'manual'}.pdf`);
+    const storagePath = `${user.id}/${device.id}/${sha256.slice(0, 12)}-${safeName}`;
+
+    const { error: uploadErr } = await supabase.storage
+      .from('manuals')
+      .upload(storagePath, bytes, {
+        contentType: 'application/pdf',
+        upsert: true,
+      });
+
+    if (uploadErr) {
+      return NextResponse.json(
+        { error: `Storage upload failed: ${uploadErr.message}` },
+        { status: 500 }
+      );
+    }
+
+    const sourceType =
+      candidate.provider === 'archive_org' ? 'archive_org' : 'finder_pdf';
+
+    const { data: manual, error: insertErr } = await supabase
+      .from('manuals')
+      .insert({
+        device_id: device.id,
+        user_id: user.id,
+        source_type: sourceType,
+        title: candidate.title,
+        source_url: candidate.url,
+        storage_path: storagePath,
+        file_sha256: sha256,
+        embedding_model: GEMINI_EMBEDDING_MODEL,
+        embedding_dims: EMBEDDING_DIMS,
+        status: 'queued',
+      })
+      .select()
+      .single();
+
+    if (insertErr || !manual) {
+      return NextResponse.json(
+        { error: insertErr?.message ?? 'Failed to insert manual' },
+        { status: 500 }
+      );
+    }
+
+    await supabase
+      .from('manual_candidates')
+      .update({ status: 'imported' })
+      .eq('id', candidate.id);
+
+    const runner = await enqueueManualIngestion(manual.id, user.id);
+    return NextResponse.json({ manual, runner, mode: 'pdf' }, { status: 201 });
+  };
+
+  try {
+    const res = await fetchCandidate(candidate.url);
+
+    if (!res.ok) {
+      failReasons.push(describeHttpFailure(res.status));
+    } else {
+      resolvedUrl = res.url || candidate.url;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (isPdfMagicBytes(bytes)) {
+        return await persistPdfManual(bytes);
       }
-
-      const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
-      const safeName = sanitizeFilename(`${candidate.title || 'manual'}.pdf`);
-      const storagePath = `${user.id}/${device.id}/${sha256.slice(0, 12)}-${safeName}`;
-
-      const { error: uploadErr } = await supabase.storage
-        .from('manuals')
-        .upload(storagePath, bytes, {
-          contentType: 'application/pdf',
-          upsert: true,
-        });
-
-      if (uploadErr) {
-        throw new Error(`Storage upload failed: ${uploadErr.message}`);
-      }
-
-      const sourceType =
-        candidate.provider === 'archive_org' ? 'archive_org' : 'finder_pdf';
-
-      const { data: manual, error: insertErr } = await supabase
-        .from('manuals')
-        .insert({
-          device_id: device.id,
-          user_id: user.id,
-          source_type: sourceType,
-          title: candidate.title,
-          source_url: candidate.url,
-          storage_path: storagePath,
-          file_sha256: sha256,
-          embedding_model: GEMINI_EMBEDDING_MODEL,
-          embedding_dims: EMBEDDING_DIMS,
-          status: 'queued',
-        })
-        .select()
-        .single();
-
-      if (insertErr || !manual) {
-        throw new Error(insertErr?.message ?? 'Failed to insert manual');
-      }
-
-      await supabase
-        .from('manual_candidates')
-        .update({ status: 'imported' })
-        .eq('id', candidate.id);
-
-      const runner = await enqueueManualIngestion(manual.id, user.id);
-      return NextResponse.json({ manual, runner, mode: 'pdf' }, { status: 201 });
+      prefetched = bytes;
     }
   } catch (err) {
-    console.warn('[import] PDF download failed, attempting Readability HTML guide:', err);
+    console.warn('[import] Candidate download failed:', err);
+    failReasons.push(describeFetchError(err));
   }
 
-  // Case 3: No PDF -> extract HTML support page via Readability and ingest as web_guide
-  const extractedWeb = await extractWebPageMarkdown(candidate.url);
+  // Manufacturer download pages are often an HTML wrapper (meta-refresh or a
+  // "click to download" link) around the real PDF — follow one hop.
+  if (prefetched && looksLikeHtml(prefetched)) {
+    const pdfUrl = findLinkedPdf(prefetched, resolvedUrl);
+    if (pdfUrl) {
+      try {
+        const res = await fetchCandidate(pdfUrl);
+        if (!res.ok) {
+          failReasons.push(describeHttpFailure(res.status));
+        } else {
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          if (isPdfMagicBytes(bytes)) {
+            return await persistPdfManual(bytes);
+          }
+        }
+      } catch (err) {
+        console.warn('[import] Linked PDF download failed:', err);
+        failReasons.push(describeFetchError(err));
+      }
+    }
+  }
+
+  // Case 3: No PDF -> extract the HTML support page via Readability and ingest as web_guide
+  const extractedWeb = await extractWebPageMarkdown(resolvedUrl, {
+    prefetched,
+  });
   if (!extractedWeb) {
+    const detail = failReasons.length
+      ? ` (${failReasons.join('; ')})`
+      : '';
     return NextResponse.json(
-      { error: 'Could not import PDF or extract readable HTML from this URL.' },
+      {
+        error: `Could not import this link — no PDF or readable manual content found${detail}. Try opening it in your browser and uploading the PDF manually.`,
+      },
       { status: 422 }
     );
   }
@@ -250,4 +324,56 @@ export async function POST(
     { manual: webManual, mode: 'web_guide' },
     { status: 201 }
   );
+}
+
+function describeHttpFailure(status: number): string {
+  if (status === 401 || status === 403 || status === 429) {
+    return `the site blocked automated download (HTTP ${status})`;
+  }
+  if (status === 404) return 'the link is dead (HTTP 404)';
+  return `the site returned HTTP ${status}`;
+}
+
+function describeFetchError(err: unknown): string {
+  if (err instanceof Error) {
+    if (err.name === 'TimeoutError' || err.name === 'AbortError') {
+      return 'the site took too long to respond';
+    }
+    return `the download failed (${err.message.slice(0, 120)})`;
+  }
+  return 'the download failed';
+}
+
+// Finds a direct .pdf link on an HTML download/landing page (meta-refresh or
+// anchor) so wrapper pages resolve to the real document.
+function findLinkedPdf(
+  htmlBytes: Uint8Array,
+  baseUrl: string
+): string | null {
+  try {
+    const dom = new JSDOM(Buffer.from(htmlBytes), { url: baseUrl });
+    const doc = dom.window.document;
+
+    const meta = Array.from(doc.querySelectorAll('meta[http-equiv]')).find(
+      (m) => m.getAttribute('http-equiv')?.toLowerCase() === 'refresh'
+    );
+    const refreshUrl = /url=['"]?([^'";\s]+)/i.exec(
+      meta?.getAttribute('content') ?? ''
+    )?.[1];
+    if (refreshUrl && /\.pdf($|[?#])/i.test(refreshUrl)) {
+      const target = new URL(refreshUrl, baseUrl);
+      if (/^https?:$/i.test(target.protocol)) return target.href;
+    }
+
+    const anchors = Array.from(doc.querySelectorAll('a[href]')).slice(0, 300);
+    for (const anchor of anchors) {
+      const href = anchor.getAttribute('href') ?? '';
+      if (!/\.pdf($|[?#])/i.test(href)) continue;
+      const target = new URL(href, baseUrl);
+      if (/^https?:$/i.test(target.protocol)) return target.href;
+    }
+  } catch {
+    // Not parseable as HTML — fall through
+  }
+  return null;
 }

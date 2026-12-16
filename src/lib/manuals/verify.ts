@@ -2,6 +2,7 @@ import { extractText, getDocumentProxy } from 'unpdf';
 import { isPdfMagicBytes } from '@/lib/pdf/extract';
 import { extractDocumentProfile } from '@/lib/pdf/profile';
 import { normalizeModelNumber } from '@/lib/utils';
+import { BROWSER_FETCH_HEADERS } from '@/lib/web/readability';
 
 const MAX_FINDER_PDF_BYTES = 30 * 1024 * 1024;
 
@@ -20,9 +21,7 @@ export async function verifyPdfCandidate(params: {
 }): Promise<PdfVerificationResult> {
   try {
     const res = await fetch(params.url, {
-      headers: {
-        'User-Agent': 'ManualMateAI/1.0 (+https://localhost:3000)',
-      },
+      headers: BROWSER_FETCH_HEADERS,
       signal: AbortSignal.timeout(12000),
     });
 
