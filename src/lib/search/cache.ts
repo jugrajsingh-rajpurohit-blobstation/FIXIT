@@ -4,10 +4,14 @@ import { hasSupabaseAdminConfig } from '@/lib/env';
 
 const memoryCache = new Map<string, { results: unknown; fetchedAt: number }>();
 
+// Bump when search/fetch behavior changes so stale cached results from older
+// logic are skipped (e.g. pre-PDF-filter candidate sets).
+const SEARCH_CACHE_VERSION = 'v2';
+
 export function makeCacheKey(provider: string, query: string): string {
   return crypto
     .createHash('sha256')
-    .update(`${provider}::${query.trim().toLowerCase()}`)
+    .update(`${SEARCH_CACHE_VERSION}::${provider}::${query.trim().toLowerCase()}`)
     .digest('hex');
 }
 

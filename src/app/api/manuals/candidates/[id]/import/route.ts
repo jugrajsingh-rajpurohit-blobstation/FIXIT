@@ -163,7 +163,7 @@ export async function POST(
   const fetchCandidate = (url: string) =>
     fetch(url, {
       headers: BROWSER_FETCH_HEADERS,
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(45000),
     });
 
   const persistPdfManual = async (bytes: Uint8Array) => {
@@ -268,6 +268,20 @@ export async function POST(
     }
   }
 
+  // .pdf-URL candidates never fall into HTML extraction — a failed download
+  // errors out instead of importing a bot-challenge page as "text".
+  if (/\.pdf($|[?#])/i.test(candidate.url)) {
+    const detail = failReasons.length
+      ? ` (${failReasons.join('; ')})`
+      : '';
+    return NextResponse.json(
+      {
+        error: `Could not download this PDF${detail}. Open the link in your browser and upload the file manually.`,
+      },
+      { status: 422 }
+    );
+  }
+
   // Case 3: No PDF -> extract the HTML support page via Readability and ingest as web_guide
   const extractedWeb = await extractWebPageMarkdown(resolvedUrl, {
     prefetched,
@@ -279,6 +293,18 @@ export async function POST(
     return NextResponse.json(
       {
         error: `Could not import this link — no PDF or readable manual content found${detail}. Try opening it in your browser and uploading the PDF manually.`,
+      },
+      { status: 422 }
+    );
+  }
+
+  // Bot-challenge / stub pages must not be saved as manual content
+  const webBody = extractedWeb.markdown.trim();
+  if (webBody.length < 400 || BOT_CHALLENGE_MARKERS.test(webBody.slice(0, 3000))) {
+    return NextResponse.json(
+      {
+        error:
+          'The site answered with a bot-verification page instead of the manual — it blocks automated downloads. Open the link in your browser and upload the PDF manually.',
       },
       { status: 422 }
     );
@@ -325,6 +351,9 @@ export async function POST(
     { status: 201 }
   );
 }
+
+const BOT_CHALLENGE_MARKERS =
+  /challenge-login|sign in instead|continue to the page|verify you are human|just a moment|checking (your|the) browser|attention required|enable javascript|access denied|are you a robot/i;
 
 function describeHttpFailure(status: number): string {
   if (status === 401 || status === 403 || status === 429) {

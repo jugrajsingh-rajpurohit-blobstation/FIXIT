@@ -14,6 +14,38 @@ export interface PdfVerificationResult {
   isPdf: boolean;
 }
 
+/**
+ * Cheap probe: reads only the first bytes of a URL and checks for %PDF magic
+ * (or a PDF content-type). Used during discovery to rescue genuine PDFs served
+ * at extension-less download links without downloading whole documents.
+ */
+export async function checkUrlServesPdf(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, {
+      headers: { ...BROWSER_FETCH_HEADERS, Range: 'bytes=0-8191' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return false;
+
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.includes('application/pdf')) {
+      await res.body?.cancel().catch(() => {});
+      return true;
+    }
+    if (contentType.includes('text/html') || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      return false;
+    }
+
+    const reader = res.body.getReader();
+    const { value } = await reader.read();
+    await reader.cancel().catch(() => {});
+    return value ? isPdfMagicBytes(value) : false;
+  } catch {
+    return false;
+  }
+}
+
 export async function verifyPdfCandidate(params: {
   url: string;
   brand?: string | null;

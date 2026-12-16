@@ -29,7 +29,7 @@ export const QUOTA_POLICIES: Record<QuotaProvider, QuotaPolicy> = {
   gemini_embed: { window: 'day', limit: 900 }, // ~1000 RPD free tier w/ margin
   ebay: { window: 'day', limit: 1000 },
   youtube: { window: 'day', limit: 80 }, // 10k units/day (~100 searches @ 100 units)
-  finder_user_daily: { window: 'day', limit: 15 },
+  finder_user_daily: { window: 'day', limit: 60 },
   chat_user_daily: { window: 'day', limit: 60 },
 };
 
