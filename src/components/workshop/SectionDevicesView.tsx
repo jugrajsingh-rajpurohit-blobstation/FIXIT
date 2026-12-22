@@ -1,11 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Plus,
-  Camera,
   Upload,
   Search,
   Trash2,
@@ -13,7 +12,6 @@ import {
   ArrowLeft,
   BookOpen,
   MessageSquare,
-  Sparkles,
   Loader2,
   AlertCircle,
 } from 'lucide-react';
@@ -27,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input, Textarea } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { useProductTour } from '@/components/tour/ProductTour';
 
 export function SectionDevicesView({
   section,
@@ -43,8 +42,15 @@ export function SectionDevicesView({
   >[];
 }) {
   const router = useRouter();
+  const tour = useProductTour();
   const [devices, setDevices] = useState(initialDevices);
   const [showAdd, setShowAdd] = useState(initialDevices.length === 0);
+
+  useEffect(() => {
+    if (!tour) return;
+    tour.registerSectionControls({ setShowAdd });
+    return () => tour.registerSectionControls(null);
+  }, [tour]);
 
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
@@ -55,44 +61,9 @@ export function SectionDevicesView({
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [autoFindManual, setAutoFindManual] = useState(true);
 
-  const [extractingPhoto, setExtractingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  async function handleNameplateUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setExtractingPhoto(true);
-    setError(null);
-    setStatusNote('Reading nameplate label with Gemini Vision...');
-
-    try {
-      const formData = new FormData();
-      formData.append('image', file);
-      const res = await fetch('/api/devices/extract-nameplate', {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Vision extraction failed');
-
-      const ex = data.extraction;
-      if (ex.brand) setBrand(ex.brand);
-      if (ex.model_number) setModelNumber(ex.model_number);
-      if (ex.serial_number) setSerialNumber(ex.serial_number);
-      if (ex.product_type) setCategory(ex.product_type);
-      if (ex.suggested_name && !name) setName(ex.suggested_name);
-      setStatusNote(
-        `Extracted from label (${ex.confidence} confidence). Verify fields before saving.`
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to inspect image');
-      setStatusNote(null);
-    } finally {
-      setExtractingPhoto(false);
-    }
-  }
 
   async function handleCreateDevice(e: React.FormEvent) {
     e.preventDefault();
@@ -135,7 +106,7 @@ export function SectionDevicesView({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ deviceId: created.id }),
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       router.push(`/devices/${created.id}`);
@@ -159,7 +130,7 @@ export function SectionDevicesView({
   }
 
   return (
-    <div className="max-w-6xl mx-auto p-6 space-y-6">
+    <div className="w-full max-w-[1600px] mx-auto shrink-0 p-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <Link
@@ -173,51 +144,24 @@ export function SectionDevicesView({
             <p className="text-sm text-[var(--muted-foreground)]">{section.description}</p>
           )}
         </div>
-        <Button variant="accent" onClick={() => setShowAdd((v) => !v)}>
+        <Button
+          data-tour="add-device-btn"
+          variant="accent"
+          onClick={() => setShowAdd((v) => !v)}
+        >
           <Plus className="h-4 w-4" /> Add Device or Issue
         </Button>
       </div>
 
       {showAdd && (
-        <Card>
+        <Card data-tour="add-device-form">
           <CardHeader>
             <CardTitle>Add Device or Repair Item</CardTitle>
             <CardDescription>
-              Upload a PDF manual, enter Brand &amp; Model Number to auto-find the manual, snap a nameplate sticker photo, or add a generic item (e.g., &ldquo;Ceiling Fan&rdquo;).
+              Upload a PDF manual, enter Brand &amp; Model Number to auto-find the manual, or add a generic item (e.g., &ldquo;Ceiling Fan&rdquo;).
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
-            {/* Nameplate Photo Extractor */}
-            <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--muted)]/40 p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="text-sm font-medium flex items-center gap-1.5">
-                  <Camera className="h-4 w-4 text-[var(--accent)]" />
-                  Snap or Upload Nameplate / Rating Label
-                </div>
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  Gemini Vision reads the model and serial number automatically.
-                </p>
-              </div>
-              <label className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-[var(--muted)]">
-                {extractingPhoto ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading label...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" /> Scan Label Photo
-                  </>
-                )}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={handleNameplateUpload}
-                  disabled={extractingPhoto}
-                />
-              </label>
-            </div>
-
             {statusNote && (
               <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
                 {statusNote}
@@ -340,11 +284,17 @@ export function SectionDevicesView({
       )}
 
       {devices.length === 0 ? (
-        <Card className="p-8 text-center text-sm text-[var(--muted-foreground)]">
+        <Card
+          data-tour="device-cards"
+          className="p-8 text-center text-sm text-[var(--muted-foreground)]"
+        >
           No devices in this section yet. Add your first appliance, tool, or repair item above.
         </Card>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div
+          data-tour="device-cards"
+          className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
+        >
           {devices.map((device) => {
             const devManuals = manuals.filter((m) => m.device_id === device.id);
             const devConvs = conversations.filter((c) => c.device_id === device.id);
