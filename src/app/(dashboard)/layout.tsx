@@ -6,6 +6,7 @@ import { hasSupabaseAdminConfig } from '@/lib/env';
 import {
   DEFAULT_WORKSPACE_USER_ID,
   checkDatabaseReady,
+  getFeaturedTourTarget,
   listSectionsWithStats,
 } from '@/lib/db/workshop';
 import { WorkshopShell } from '@/components/workshop/WorkshopShell';
@@ -75,7 +76,14 @@ export default async function DashboardLayout({
     );
   }
 
-  const sections = await listSectionsWithStats(DEFAULT_WORKSPACE_USER_ID);
+  const [sections, tourTarget] = await Promise.all([
+    listSectionsWithStats(DEFAULT_WORKSPACE_USER_ID),
+    getFeaturedTourTarget(DEFAULT_WORKSPACE_USER_ID),
+  ]);
 
-  return <WorkshopShell sections={sections}>{children}</WorkshopShell>;
+  return (
+    <WorkshopShell sections={sections} tourTarget={tourTarget}>
+      {children}
+    </WorkshopShell>
+  );
 }

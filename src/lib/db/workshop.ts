@@ -213,15 +213,15 @@ export async function getSectionDetails(
   const [{ data: manuals }, { data: conversations }] =
     deviceIds.length > 0
       ? await Promise.all([
-          admin
-            .from("manuals")
-            .select("id, device_id, status, title")
-            .in("device_id", deviceIds),
-          admin
-            .from("conversations")
-            .select("id, device_id, status, title, updated_at")
-            .in("device_id", deviceIds),
-        ])
+        admin
+          .from("manuals")
+          .select("id, device_id, status, title")
+          .in("device_id", deviceIds),
+        admin
+          .from("conversations")
+          .select("id, device_id, status, title, updated_at")
+          .in("device_id", deviceIds),
+      ])
       : [{ data: [] }, { data: [] }];
 
   return {
@@ -236,6 +236,76 @@ export async function getSectionDetails(
       "id" | "device_id" | "status" | "title" | "updated_at"
     >[],
   };
+}
+
+export interface TourTarget {
+  sectionId: string | null;
+  deviceId: string | null;
+}
+
+export async function getFeaturedTourTarget(
+  userId = DEFAULT_WORKSPACE_USER_ID,
+): Promise<TourTarget> {
+  if (!hasSupabaseAdminConfig()) {
+    return { sectionId: null, deviceId: null };
+  }
+
+  try {
+    const admin = createAdminClient();
+    const [{ data: devices }, { data: manuals }, { data: convs }, { data: sections }] =
+      await Promise.all([
+        admin
+          .from("devices")
+          .select("id, section_id")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false }),
+        admin
+          .from("manuals")
+          .select("device_id, storage_path, status")
+          .eq("user_id", userId),
+        admin.from("conversations").select("device_id").eq("user_id", userId),
+        admin
+          .from("sections")
+          .select("id")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: true })
+          .limit(1),
+      ]);
+
+    if (!devices || devices.length === 0) {
+      return {
+        sectionId: sections?.[0]?.id ?? null,
+        deviceId: null,
+      };
+    }
+
+    const scoreMap = new Map<string, number>();
+    for (const m of manuals ?? []) {
+      const bonus =
+        m.status === "ready" && m.storage_path ? 4 : m.storage_path ? 3 : 2;
+      scoreMap.set(m.device_id, (scoreMap.get(m.device_id) ?? 0) + bonus);
+    }
+    for (const c of convs ?? []) {
+      scoreMap.set(c.device_id, (scoreMap.get(c.device_id) ?? 0) + 2);
+    }
+
+    let best = devices[0];
+    let bestScore = scoreMap.get(best.id) ?? 0;
+    for (const d of devices) {
+      const s = scoreMap.get(d.id) ?? 0;
+      if (s > bestScore) {
+        best = d;
+        bestScore = s;
+      }
+    }
+
+    return {
+      sectionId: best.section_id,
+      deviceId: best.id,
+    };
+  } catch {
+    return { sectionId: null, deviceId: null };
+  }
 }
 
 export async function getDeviceWorkspaceData(
@@ -294,10 +364,10 @@ export async function getDeviceWorkspaceData(
   const { data: messages } =
     convIds.length > 0
       ? await admin
-          .from("messages")
-          .select("*")
-          .in("conversation_id", convIds)
-          .order("created_at", { ascending: true })
+        .from("messages")
+        .select("*")
+        .in("conversation_id", convIds)
+        .order("created_at", { ascending: true })
       : { data: [] };
 
   return {

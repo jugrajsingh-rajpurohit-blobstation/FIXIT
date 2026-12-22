@@ -109,7 +109,7 @@ export function SectionsManager({
   }
 
   return (
-    <div className="max-w-6xl mx-auto p-6 space-y-6">
+    <div className="w-full max-w-[1600px] mx-auto shrink-0 p-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Workshop Sections</h1>
@@ -117,7 +117,11 @@ export function SectionsManager({
             Organize appliances, garage equipment, manuals, and repair history by area.
           </p>
         </div>
-        <Button variant="accent" onClick={() => setShowForm((v) => !v)}>
+        <Button
+          data-tour="new-section-btn"
+          variant="accent"
+          onClick={() => setShowForm((v) => !v)}
+        >
           <Plus className="h-4 w-4" /> New Section
         </Button>
       </div>
@@ -190,8 +194,16 @@ export function SectionsManager({
         </Card>
       )}
 
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {sections.map((sec) => (
+      {sections.length === 0 ? (
+        <Card className="p-8 text-center text-sm text-[var(--muted-foreground)]">
+          No workshop sections yet. Click &ldquo;+ New Section&rdquo; above to create your first area (for example, Home Appliances or Garage &amp; Tools).
+        </Card>
+      ) : (
+        <div
+          data-tour="sections-grid"
+          className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4"
+        >
+          {sections.map((sec) => (
           <Card
             key={sec.id}
             className="flex flex-col justify-between hover:border-[var(--accent)]/60 transition-colors"
@@ -235,7 +247,8 @@ export function SectionsManager({
             </CardContent>
           </Card>
         ))}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

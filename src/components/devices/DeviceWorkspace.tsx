@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import dynamic from 'next/dynamic';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  ArrowDown,
   ArrowLeft,
   BookOpen,
   CheckCircle2,
@@ -14,9 +15,10 @@ import {
   FileSearch,
   Globe,
   History,
-  ImagePlus,
   Loader2,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Package,
   PlayCircle,
   Plus,
@@ -27,6 +29,7 @@ import {
   Trash2,
   Upload,
   Video,
+  X,
 } from 'lucide-react';
 import type {
   ConversationRecord,
@@ -41,12 +44,13 @@ import type { PartsSearchResponse } from '@/lib/parts/search';
 import type { YouTubeVideoItem } from '@/app/api/videos/search/route';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { StepSequence } from '@/components/solutions/StepSequence';
 import { DiagramViewer } from '@/components/solutions/DiagramViewer';
 import { AnimatedGuidePlayer } from '@/components/solutions/AnimatedGuidePlayer';
 import { PartsComparisonCard } from '@/components/solutions/PartsComparisonCard';
+import { useProductTour } from '@/components/tour/ProductTour';
 
 const ManualPageViewer = dynamic(
   () =>
@@ -80,6 +84,7 @@ export function DeviceWorkspace({
   initialTab?: WorkspaceTab;
   initialConversationId?: string;
 }) {
+  const tour = useProductTour();
   const [tab, setTab] = useState<WorkspaceTab>(initialTab);
   const [manuals, setManuals] = useState<ManualRecord[]>(initialManuals);
   const [candidates, setCandidates] = useState<ManualCandidateRecord[]>(initialCandidates);
@@ -95,7 +100,6 @@ export function DeviceWorkspace({
   // Chat state
   const [question, setQuestion] = useState('');
   const [useInternet, setUseInternet] = useState<'auto' | 'always' | 'manual_only'>('auto');
-  const [chatImage, setChatImage] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [solutionModeByMsg, setSolutionModeByMsg] = useState<
@@ -110,6 +114,11 @@ export function DeviceWorkspace({
   const [viewerManualId, setViewerManualId] = useState<string | null>(firstPdfManual);
   const [viewerPage, setViewerPage] = useState<number>(1);
   const [showPdfDrawer, setShowPdfDrawer] = useState<boolean>(Boolean(firstPdfManual));
+  const [expandPdf, setExpandPdf] = useState<boolean>(false);
+
+  // Chat feed scroll state
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const [showJumpBottom, setShowJumpBottom] = useState<boolean>(false);
 
   // Manual upload & finder state
   const [uploadingPdf, setUploadingPdf] = useState(false);
@@ -154,10 +163,49 @@ export function DeviceWorkspace({
     [messages, activeConversationId]
   );
 
+  const firstAssistantMessageId = useMemo(
+    () => activeMessages.find((m) => m.role !== 'user')?.id ?? null,
+    [activeMessages]
+  );
+
+  const firstPopulatedConversationId = useMemo(() => {
+    const convWithAnswer = conversations.find((c) =>
+      messages.some((m) => m.conversation_id === c.id && m.role !== 'user')
+    );
+    return convWithAnswer?.id ?? conversations[0]?.id ?? null;
+  }, [conversations, messages]);
+
+  useEffect(() => {
+    if (!tour) return;
+    tour.registerDeviceControls({
+      setTab,
+      setActiveConversationId,
+      firstPopulatedConversationId,
+      openPdfDrawer: () => {
+        if (firstPdfManual) {
+          setViewerManualId((prev) => prev ?? firstPdfManual);
+          setShowPdfDrawer(true);
+        }
+      },
+    });
+    return () => tour.registerDeviceControls(null);
+  }, [tour, firstPdfManual, firstPopulatedConversationId]);
+
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) ?? null,
     [conversations, activeConversationId]
   );
+
+  // Keep chat feed scrolled to the latest message on thread switch or send
+  useEffect(() => {
+    if (tab !== 'chat') return;
+    const el = feedRef.current;
+    if (!el) return;
+    const rafId = requestAnimationFrame(() => {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [tab, activeConversationId, activeMessages.length, sending]);
 
   async function refreshDeviceState() {
     const res = await fetch(`/api/devices/${device.id}`);
@@ -180,27 +228,16 @@ export function DeviceWorkspace({
     setChatError(null);
 
     try {
-      let res: Response;
-      if (chatImage) {
-        const fd = new FormData();
-        fd.append('deviceId', device.id);
-        if (activeConversationId) fd.append('conversationId', activeConversationId);
-        fd.append('message', prompt);
-        fd.append('useInternet', useInternet);
-        fd.append('image', chatImage);
-        res = await fetch('/api/chat', { method: 'POST', body: fd });
-      } else {
-        res = await fetch('/api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            deviceId: device.id,
-            conversationId: activeConversationId ?? undefined,
-            message: prompt,
-            useInternet,
-          }),
-        });
-      }
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: device.id,
+          conversationId: activeConversationId ?? undefined,
+          message: prompt,
+          useInternet,
+        }),
+      });
 
       const data = await res.json();
       if (!res.ok) {
@@ -209,7 +246,6 @@ export function DeviceWorkspace({
 
       setActiveConversationId(data.conversationId);
       setQuestion('');
-      setChatImage(null);
 
       // Fetch videos related to the query non-blocking
       fetchRepairVideos(prompt);
@@ -403,11 +439,23 @@ export function DeviceWorkspace({
   }
 
   const readyManualCount = manuals.filter((m) => m.status === 'ready').length;
+  const pdfOpen = showPdfDrawer && Boolean(viewerManualId);
+  const chatGridClass = pdfOpen
+    ? expandPdf
+      ? 'lg:grid-cols-[220px_minmax(0,1fr)_48%] xl:grid-cols-[240px_minmax(0,1fr)_52%]'
+      : 'lg:grid-cols-[240px_minmax(0,1fr)_minmax(380px,38%)] xl:grid-cols-[270px_minmax(0,1fr)_minmax(450px,40%)] 2xl:grid-cols-[300px_minmax(0,1fr)_minmax(520px,42%)]'
+    : 'lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[290px_minmax(0,1fr)]';
 
   return (
-    <div className="max-w-7xl mx-auto p-4 sm:p-6 space-y-5">
+    <div
+      className={
+        tab === 'chat'
+          ? 'w-full flex-1 min-h-0 flex flex-col px-4 sm:px-6 pt-4 pb-3 gap-4 lg:overflow-hidden'
+          : 'w-full max-w-[1600px] mx-auto shrink-0 p-4 sm:p-6 space-y-5'
+      }
+    >
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border)] pb-4">
+      <div className="shrink-0 flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border)] pb-3">
         <div className="space-y-1">
           {section && (
             <Link
@@ -454,12 +502,12 @@ export function DeviceWorkspace({
               <button
                 key={item.id}
                 type="button"
+                data-tour={`tab-${item.id}`}
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
-                    : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)]'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${active
+                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--muted)]'
+                  }`}
               >
                 <Icon className="h-3.5 w-3.5" />
                 {item.label}
@@ -471,16 +519,13 @@ export function DeviceWorkspace({
 
       {/* TAB 1: ASK AI & VISUAL SOLUTIONS */}
       {tab === 'chat' && (
-        <div
-          className={`grid gap-5 ${
-            showPdfDrawer && viewerManualId
-              ? 'lg:grid-cols-[240px_1fr_380px]'
-              : 'lg:grid-cols-[240px_1fr]'
-          }`}
-        >
+        <div className={`grid gap-4 lg:flex-1 lg:min-h-0 ${chatGridClass}`}>
           {/* Thread selector */}
-          <Card className="h-fit">
-            <CardHeader className="p-3 pb-2 flex flex-row items-center justify-between">
+          <Card
+            data-tour="issue-threads"
+            className="lg:h-full flex flex-col min-h-0 max-h-[320px] lg:max-h-none"
+          >
+            <CardHeader className="shrink-0 p-3 pb-2.5 border-b border-[var(--border)]/60 flex flex-row items-center justify-between">
               <CardTitle className="text-xs uppercase tracking-wider text-[var(--muted-foreground)]">
                 Issue Threads
               </CardTitle>
@@ -492,7 +537,7 @@ export function DeviceWorkspace({
                 <Plus className="h-3.5 w-3.5" /> New
               </Button>
             </CardHeader>
-            <CardContent className="p-2 space-y-1 max-h-[500px] overflow-y-auto">
+            <CardContent className="p-2 space-y-1.5 flex-1 min-h-0 overflow-y-auto">
               {conversations.length === 0 && (
                 <p className="text-xs text-[var(--muted-foreground)] p-2">
                   Ask your first question to start a permanent troubleshooting record.
@@ -503,14 +548,13 @@ export function DeviceWorkspace({
                   key={c.id}
                   type="button"
                   onClick={() => setActiveConversationId(c.id)}
-                  className={`w-full text-left rounded-lg p-2 text-xs transition-colors cursor-pointer ${
-                    c.id === activeConversationId
-                      ? 'bg-[var(--accent)]/15 text-[var(--foreground)] font-medium border border-[var(--accent)]/30'
-                      : 'hover:bg-[var(--muted)] text-[var(--muted-foreground)]'
-                  }`}
+                  className={`w-full text-left rounded-lg p-2.5 text-xs transition-colors cursor-pointer ${c.id === activeConversationId
+                    ? 'bg-[var(--accent)]/15 text-[var(--foreground)] font-medium border border-[var(--accent)]/30'
+                    : 'hover:bg-[var(--muted)] text-[var(--muted-foreground)]'
+                    }`}
                 >
-                  <div className="truncate">{c.title}</div>
-                  <div className="flex items-center justify-between mt-1 text-[10px]">
+                  <div className="line-clamp-2 leading-snug">{c.title}</div>
+                  <div className="flex items-center justify-between mt-1.5 text-[10px]">
                     <span>{new Date(c.updated_at).toLocaleDateString('en-GB')}</span>
                     <Badge variant={c.status === 'resolved' ? 'success' : 'secondary'}>
                       {c.status}
@@ -521,15 +565,17 @@ export function DeviceWorkspace({
             </CardContent>
           </Card>
 
-          {/* Main Conversation + Composer */}
-          <div className="flex flex-col space-y-4 min-w-0">
-            {activeConversation && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-2.5">
+          {/* Main Conversation + Pinned Composer */}
+          <div className="flex flex-col lg:h-full min-h-0 gap-3 relative">
+            {(activeConversation || firstPdfManual) && (
+              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-2.5">
                 <div className="min-w-0">
                   <div className="text-sm font-semibold truncate">
-                    {activeConversation.title}
+                    {activeConversation
+                      ? activeConversation.title
+                      : 'New Troubleshooting Thread'}
                   </div>
-                  {activeConversation.issue_summary && (
+                  {activeConversation?.issue_summary && (
                     <div className="text-xs text-[var(--muted-foreground)] truncate">
                       Top finding: {activeConversation.issue_summary}
                     </div>
@@ -546,27 +592,44 @@ export function DeviceWorkspace({
                       {showPdfDrawer ? 'Hide Manual' : 'Show Manual'}
                     </Button>
                   )}
-                  <Button
-                    size="sm"
-                    variant={activeConversation.status === 'resolved' ? 'outline' : 'accent'}
-                    onClick={() =>
-                      handleToggleConversationStatus(
-                        activeConversation.id,
-                        activeConversation.status === 'resolved' ? 'open' : 'resolved'
-                      )
-                    }
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    {activeConversation.status === 'resolved'
-                      ? 'Reopen Issue'
-                      : 'Mark Resolved'}
-                  </Button>
+                  {activeConversation && (
+                    <Button
+                      size="sm"
+                      variant={
+                        activeConversation.status === 'resolved'
+                          ? 'outline'
+                          : 'accent'
+                      }
+                      onClick={() =>
+                        handleToggleConversationStatus(
+                          activeConversation.id,
+                          activeConversation.status === 'resolved'
+                            ? 'open'
+                            : 'resolved'
+                        )
+                      }
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {activeConversation.status === 'resolved'
+                        ? 'Reopen Issue'
+                        : 'Mark Resolved'}
+                    </Button>
+                  )}
                 </div>
               </div>
             )}
 
-            {/* Message Feed */}
-            <div className="space-y-4">
+            {/* Scrollable Message Feed */}
+            <div
+              ref={feedRef}
+              data-tour="chat-feed"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+                setShowJumpBottom(dist > 140);
+              }}
+              className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-4 pr-1"
+            >
               {activeMessages.length === 0 && (
                 <Card className="p-6 space-y-4">
                   <div className="space-y-1">
@@ -577,7 +640,10 @@ export function DeviceWorkspace({
                       Answers combine your uploaded manual (with exact page citations) and live repair guides from iFixit &amp; the web.
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div
+                    data-tour="starter-questions"
+                    className="flex flex-wrap gap-2"
+                  >
                     {[
                       `How do I start and operate ${device.name}?`,
                       'Explain error codes and troubleshooting steps',
@@ -618,7 +684,15 @@ export function DeviceWorkspace({
                   setSolutionModeByMsg((prev) => ({ ...prev, [msg.id]: m }));
 
                 return (
-                  <Card key={msg.id} className="overflow-hidden">
+                  <Card
+                    key={msg.id}
+                    data-tour={
+                      msg.id === firstAssistantMessageId
+                        ? 'solution-modes'
+                        : undefined
+                    }
+                    className="overflow-hidden"
+                  >
                     <CardHeader className="py-3 px-4 bg-[var(--muted)]/40 border-b border-[var(--border)] flex flex-row flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs font-semibold">
                         <Sparkles className="h-4 w-4 text-[var(--accent)]" />
@@ -643,11 +717,10 @@ export function DeviceWorkspace({
                               key={opt.id}
                               type="button"
                               onClick={() => setMode(opt.id)}
-                              className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                                mode === opt.id
-                                  ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
-                                  : 'bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]'
-                              }`}
+                              className={`rounded-md px-2.5 py-1 text-[11px] font-medium cursor-pointer ${mode === opt.id
+                                ? 'bg-[var(--accent)] text-[var(--accent-foreground)]'
+                                : 'bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]'
+                                }`}
                             >
                               {opt.label}
                             </button>
@@ -731,72 +804,116 @@ export function DeviceWorkspace({
                   </Card>
                 );
               })}
+
+              {sending && (
+                <Card className="p-4 flex items-center gap-2.5 text-xs text-[var(--muted-foreground)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                  Searching manual &amp; repair guides to build your grounded solution...
+                </Card>
+              )}
+
+              {/* Repair Videos Bar (inside scrollable feed) */}
+              {(videos.length > 0 || videoSearchUrl || loadingVideos) && (
+                <Card>
+                  <CardHeader className="py-3 px-4">
+                    <CardTitle className="text-xs flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <Video className="h-4 w-4 text-red-500" /> Related Repair Videos
+                      </span>
+                      {videoSearchUrl && (
+                        <a
+                          href={videoSearchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] text-[var(--accent)] hover:underline inline-flex items-center gap-1"
+                        >
+                          Search YouTube <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </CardTitle>
+                  </CardHeader>
+                  {videos.length > 0 && (
+                    <CardContent className="px-4 pb-4 grid sm:grid-cols-2 gap-2.5">
+                      {videos.map((v) => (
+                        <a
+                          key={v.videoId}
+                          href={v.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-2.5 rounded-lg border border-[var(--border)] p-2 hover:bg-[var(--muted)]/40 text-xs"
+                        >
+                          {v.thumbnailUrl && (
+                            <Image
+                              src={v.thumbnailUrl}
+                              alt={v.title}
+                              width={80}
+                              height={48}
+                              className="h-12 w-20 object-cover rounded shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-medium line-clamp-2">{v.title}</div>
+                            <div className="text-[11px] text-[var(--muted-foreground)] truncate">
+                              {v.channelTitle}
+                            </div>
+                          </div>
+                        </a>
+                      ))}
+                    </CardContent>
+                  )}
+                </Card>
+              )}
             </div>
 
-            {/* Repair Videos Bar */}
-            {(videos.length > 0 || videoSearchUrl || loadingVideos) && (
-              <Card>
-                <CardHeader className="py-3 px-4">
-                  <CardTitle className="text-xs flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Video className="h-4 w-4 text-red-500" /> Related Repair Videos
-                    </span>
-                    {videoSearchUrl && (
-                      <a
-                        href={videoSearchUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] text-[var(--accent)] hover:underline inline-flex items-center gap-1"
-                      >
-                        Search YouTube <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
-                  </CardTitle>
-                </CardHeader>
-                {videos.length > 0 && (
-                  <CardContent className="px-4 pb-4 grid sm:grid-cols-2 gap-2.5">
-                    {videos.map((v) => (
-                      <a
-                        key={v.videoId}
-                        href={v.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-2.5 rounded-lg border border-[var(--border)] p-2 hover:bg-[var(--muted)]/40 text-xs"
-                      >
-                        {v.thumbnailUrl && (
-                          <Image
-                            src={v.thumbnailUrl}
-                            alt={v.title}
-                            width={80}
-                            height={48}
-                            className="h-12 w-20 object-cover rounded shrink-0"
-                          />
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-medium line-clamp-2">{v.title}</div>
-                          <div className="text-[11px] text-[var(--muted-foreground)] truncate">
-                            {v.channelTitle}
-                          </div>
-                        </div>
-                      </a>
-                    ))}
-                  </CardContent>
-                )}
-              </Card>
+            {showJumpBottom && (
+              <div className="hidden lg:flex justify-center pointer-events-none -mt-10 z-10">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="pointer-events-auto h-7 rounded-full shadow-md text-xs bg-[var(--card)]/95 backdrop-blur"
+                  onClick={() => {
+                    feedRef.current?.scrollTo({
+                      top: feedRef.current.scrollHeight,
+                      behavior: 'smooth',
+                    });
+                  }}
+                >
+                  <ArrowDown className="h-3.5 w-3.5" /> Jump to latest
+                </Button>
+              </div>
             )}
 
-            {/* Question Composer */}
-            <Card>
-              <CardContent className="p-3 space-y-2.5">
-                <form onSubmit={handleSendQuestion} className="space-y-2.5">
-                  <div className="flex gap-2">
-                    <Input
+            {/* Pinned Question Composer */}
+            <Card
+              data-tour="chat-composer"
+              className="shrink-0 shadow-sm sticky bottom-2 lg:static z-20"
+            >
+              <CardContent className="p-3 space-y-2">
+                <form onSubmit={handleSendQuestion} className="space-y-2">
+                  <div className="flex items-end gap-2">
+                    <Textarea
+                      rows={1}
                       value={question}
                       onChange={(e) => setQuestion(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          if (question.trim() && !sending) {
+                            void handleSendQuestion();
+                          }
+                        }
+                      }}
                       placeholder="Ask how to operate, decode an error, or repair an issue..."
                       disabled={sending}
+                      className="min-h-[40px] max-h-28 resize-none py-2"
                     />
-                    <Button type="submit" variant="accent" disabled={sending || !question.trim()}>
+                    <Button
+                      type="submit"
+                      variant="accent"
+                      disabled={sending || !question.trim()}
+                      className="h-10 shrink-0"
+                    >
                       {sending ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
@@ -823,17 +940,6 @@ export function DeviceWorkspace({
                         <option value="manual_only">Manual Only</option>
                       </select>
                     </div>
-
-                    <label className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] px-2.5 py-1 cursor-pointer hover:bg-[var(--muted)]">
-                      <ImagePlus className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      <span>{chatImage ? chatImage.name : 'Attach issue photo'}</span>
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        className="hidden"
-                        onChange={(e) => setChatImage(e.target.files?.[0] ?? null)}
-                      />
-                    </label>
                   </div>
                 </form>
 
@@ -846,28 +952,61 @@ export function DeviceWorkspace({
 
           {/* Right Split-Pane Manual Page Viewer */}
           {showPdfDrawer && viewerManualId && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
+            <div
+              data-tour="pdf-viewer"
+              className="flex flex-col lg:h-full min-h-0 gap-2 h-[640px]"
+            >
+              <div className="shrink-0 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)] shrink-0">
                   Cited Manual Page
                 </span>
-                <select
-                  value={viewerManualId}
-                  onChange={(e) => {
-                    setViewerManualId(e.target.value);
-                    setViewerPage(1);
-                  }}
-                  className="rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-xs max-w-[200px]"
-                >
-                  {manuals.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.title}
-                      {m.storage_path ? '' : ' (text guide)'}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <select
+                    value={viewerManualId}
+                    onChange={(e) => {
+                      setViewerManualId(e.target.value);
+                      setViewerPage(1);
+                    }}
+                    className="rounded border border-[var(--border)] bg-[var(--card)] px-2 py-1 text-xs flex-1 min-w-0 max-w-xs"
+                  >
+                    {manuals.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title}
+                        {m.storage_path ? '' : ' (text guide)'}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="outline"
+                    className="hidden lg:inline-flex h-7 w-7 shrink-0"
+                    title={expandPdf ? 'Restore PDF width' : 'Expand PDF width'}
+                    onClick={() => setExpandPdf((v) => !v)}
+                  >
+                    {expandPdf ? (
+                      <Minimize2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7 shrink-0"
+                    title="Hide manual viewer"
+                    onClick={() => setShowPdfDrawer(false)}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
-              <ManualPageViewer manualId={viewerManualId} initialPage={viewerPage} />
+              <ManualPageViewer
+                manualId={viewerManualId}
+                initialPage={viewerPage}
+                className="flex-1 min-h-0"
+              />
             </div>
           )}
         </div>
@@ -1000,7 +1139,7 @@ export function DeviceWorkspace({
           </div>
 
           {/* Manual Finder Search Engine */}
-          <Card className="h-fit">
+          <Card data-tour="manual-finder" className="h-fit">
             <CardHeader className="flex flex-row items-start justify-between gap-3">
               <div>
                 <CardTitle className="text-base flex items-center gap-2">
@@ -1117,7 +1256,7 @@ export function DeviceWorkspace({
 
       {/* TAB 3: FULL HISTORY */}
       {tab === 'history' && (
-        <Card>
+        <Card data-tour="history-log">
           <CardHeader>
             <CardTitle className="text-base">Complete Troubleshooting &amp; Repair Log</CardTitle>
             <CardDescription>
@@ -1174,7 +1313,7 @@ export function DeviceWorkspace({
       {/* TAB 4: PARTS FINDER */}
       {tab === 'parts' && (
         <div className="space-y-6">
-          <Card>
+          <Card data-tour="parts-finder">
             <CardHeader>
               <CardTitle className="text-base">Replacement Parts Finder</CardTitle>
               <CardDescription>
